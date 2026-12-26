@@ -1,8 +1,9 @@
-"""流水线编排：双通道抓取 → 解析 → 多格式导出（Word / PDF / Markdown）。
+"""流水线编排：三通道抓取 → 解析 → 多格式导出（Word / PDF / Markdown）。
 
 通道：
   - "api"：后台接口批量导出（需扫码登录，仅本人公众号，按全部/时间范围）。
   - "article"：文章页直抓（无需登录，从链接列表逐篇抓取，绕过后台接口频控）。
+  - "official"：官方 API 批量导出（AppID + AppSecret，个人订阅号走素材接口）。
 
 导出：
   由 settings.export_formats 决定，支持 word / pdf / md 任意组合，
@@ -19,9 +20,11 @@ from pathlib import Path
 
 from .config import settings
 from .docx_writer import build_docx
-from .exceptions import SessionExpiredError
+from .exceptions import OfficialAPIError, SessionExpiredError
 from .fetcher import WeChatMPClient, collect_all_articles
 from .login import get_session
+from .material_fetcher import collect_material_articles
+from .official_client import OfficialClient
 from .parser import Article, fetch_html, parse_article
 from .article_fetcher import build_fetcher_from_session
 
@@ -124,6 +127,66 @@ def _run_article_channel(urls: list[str]) -> list[Path]:
     return exported
 
 
+# ------------------------------------------------------------------ 通道 C
+def _run_official_channel() -> list[Path]:
+    """官方 API 批量导出（个人订阅号走素材接口）。
+
+    流程：能力探测（get_materialcount）→ 分页拉素材列表 → 正文 HTML
+    直接解析导出。个人号调不通素材接口（48001）时给出明确原因与回退建议，
+    不静默切换通道（切换到通道 api 需要扫码登录，不应在后台悄悄发生）。
+    """
+    if not settings.mp_appid or not settings.mp_appsecret:
+        raise OfficialAPIError(
+            40013, "未配置 MP_APPID / MP_APPSECRET，"
+            "请复制 .env.example 为 .env 并填写（公众号后台 → 设置与开发 → 基本配置）；"
+            "调用方 IP 也需加进该页的 IP 白名单，否则报 61004")
+
+    client = OfficialClient(settings.mp_appid, settings.mp_appsecret)
+
+    # 能力探测：先确认这个号能不能调素材接口
+    try:
+        counts = client.get_materialcount()
+    except OfficialAPIError as e:
+        if e.errcode == 48001:
+            raise OfficialAPIError(
+                48001, "该账号无法调用素材接口（48001）：个人订阅号权限可能已被回收，"
+                "请改用通道 api（python main.py export，先扫码登录）") from e
+        raise
+    logger.info("素材库统计：图文 %s 篇，图片 %s 张",
+                counts["news_count"], counts["image_count"])
+
+    articles = collect_material_articles(client)
+    logger.info("素材列表采集完成，共 %s 篇", len(articles))
+    if not articles:
+        return []
+
+    _write_index(articles)
+
+    exported: list[Path] = []
+    failed: list[str] = []
+    for i, meta in enumerate(articles, 1):
+        title = meta.get("title", "")
+        logger.info("[%s/%s] 导出文章：%s", i, len(articles), title)
+        try:
+            # 素材接口给的 content 就是正文 HTML，套一层 #js_content 复用解析器
+            html = ('<html><body><div id="js_content">'
+                    + meta.get("content_html", "") + '</div></body></html>')
+            article = parse_article(
+                html, url=meta.get("link", ""), title_hint=title,
+                publish_time_hint=meta.get("create_time"),
+                digest_hint=meta.get("digest", ""),
+            )
+            exported.extend(export_article(article))
+        except Exception as e:  # noqa: BLE001 单篇失败不中断整体
+            logger.error("文章《%s》导出失败：%s", title, e)
+            failed.append(title)
+        if i < len(articles):
+            time.sleep(settings.article_interval + random.uniform(0, 2))
+
+    _summarize(exported, failed)
+    return exported
+
+
 # ------------------------------------------------------------------ 工具
 def _write_index(articles: list[dict]) -> None:
     index_path = settings.output_dir / "index.csv"
@@ -152,6 +215,8 @@ def run_export(urls: list[str] | None = None) -> list[Path]:
         return _run_article_channel(urls or [])
     if channel == "api":
         return _run_api_channel()
+    if channel == "official":
+        return _run_official_channel()
 
     logger.warning("未知通道 %r，回退到 api 通道", channel)
     return _run_api_channel()

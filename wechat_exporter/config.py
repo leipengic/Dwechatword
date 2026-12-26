@@ -43,6 +43,13 @@ class Settings:
     # ---------------- 公众号信息 ----------------
     account_name: str = os.getenv("MP_ACCOUNT_NAME", "")
 
+    # ---------------- 官方 API 通道（通道 C）----------------
+    # 个人订阅号走素材接口（batchget_material）拉取素材库里的图文；
+    # 发布接口（freepublish）仅企业主体已认证账号可用，个人号会报 48001。
+    # AppSecret 等同密码，只放 .env，绝不提交、不打日志。
+    mp_appid: str = os.getenv("MP_APPID", "")
+    mp_appsecret: str = os.getenv("MP_APPSECRET", "")
+
     # ---------------- 路径 ----------------
     session_file: Path = field(
         default_factory=lambda: PROJECT_ROOT / os.getenv("SESSION_FILE", "session.json")
@@ -58,6 +65,7 @@ class Settings:
     # ---------------- 通道选择 ----------------
     # channel: "api" = 后台接口批量（需登录，仅本人公众号，按时间范围/全部）；
     #          "article" = 文章页直抓（无需登录，按链接列表抓取）；
+    #          "official" = 官方 API（AppID + AppSecret，个人订阅号走素材接口）；
     #          "auto" = 默认 api。
     channel: str = os.getenv("CHANNEL", "api").strip().lower()
 
@@ -82,6 +90,12 @@ class Settings:
     article_retry_wait: float = _float_env("ARTICLE_RETRY_WAIT", 3)
     # 是否在请求失败时自动切换为后台接口通道兜底
     article_fallback_api: bool = _bool_env("ARTICLE_FALLBACK_API", False)
+
+    # ---------------- 官方 API 通道（通道 C）参数 ----------------
+    # 素材接口每页条数（微信一次最多 20 条）
+    official_page_size: int = _int_env("OFFICIAL_PAGE_SIZE", 20)
+    # 官方接口翻页间隔秒数（官方接口按日限额，间隔主要用于礼貌性节流）
+    official_interval: float = _float_env("OFFICIAL_INTERVAL", 1)
 
     # ---------------- 兼容旧版别名 ----------------
     @property

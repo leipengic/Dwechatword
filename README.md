@@ -2,12 +2,13 @@
 
 微信公众号文章批量导出工具，支持导出为 **Word（.docx）/ PDF / Markdown（.md）** 三种格式。
 
-项目采用**双通道**设计，面向「备份自有公众号内容」场景：
+项目采用**三通道**设计，面向「备份自有公众号内容」场景：
 
 | 通道 | 说明 | 是否需要登录 | 适用场景 |
 |---|---|---|---|
 | **api** | 调用微信公众平台后台接口分页抓取 | 需扫码登录 | 批量导出本人公众号全部文章 |
 | **article** | 直接抓取文章页 `mp.weixin.qq.com/s/xxx` | **免登录** | 按链接列表逐篇抓取，绕过后台接口频控 |
+| **official** | 调用微信官方 API（素材接口）分页抓取 | AppID + AppSecret（无需扫码） | 个人订阅号用官方接口批量备份素材库里的图文 |
 
 > **合规声明**：仅支持导出**自己拥有管理权限**的公众号文章（个人内容备份用途）。请遵守微信公众平台使用规范，控制抓取频率，勿用于抓取他人公众号或商业用途。
 
@@ -29,13 +30,16 @@ Dwechatword/
 │   ├── login.py                # Playwright 扫码登录、会话持久化
 │   ├── fetcher.py              # 通道 A：后台接口拉列表、分页、频控退避
 │   ├── article_fetcher.py      # 通道 B：文章页直抓、反爬识别、重试
+│   ├── official_client.py      # 通道 C：官方 API，access_token 管理与错误码翻译
+│   ├── material_fetcher.py     # 通道 C：素材接口分页拉取、展开多图文
 │   ├── parser.py               # 文章 HTML 解析、图片下载、结构化
 │   ├── docx_writer.py          # Word 导出
 │   ├── markdown_writer.py      # Markdown 导出
 │   ├── pdf_writer.py           # PDF 导出（WeasyPrint）
-│   └── pipeline.py             # 双通道 + 多格式编排
+│   └── pipeline.py             # 三通道 + 多格式编排
 ├── tests/
-│   └── test_smoke.py           # 冒烟测试（离线可跑）
+│   ├── test_smoke.py           # 冒烟测试（离线可跑）
+│   └── test_official.py        # 通道 C 离线测试（假会话模拟微信接口）
 └── output/                     # 导出结果（运行时生成，不入库）
 ```
 
@@ -97,6 +101,25 @@ Dwechatword/
    - 网络错误与验证页分别处理，采用指数退避重试（默认 3 次，基础 3s）；
    - 单篇失败不影响整体，结束后汇总失败清单。
 
+### 通道 C —— 官方 API 批量导出（official，个人订阅号首选）
+
+个人订阅号调用发布接口（`freepublish/*`）会直接报 48001——微信自 2025 年 7 月起回收了个人主体账号的发布接口权限，仅企业主体已认证账号可用。本通道改走**素材管理接口**，用 AppID + AppSecret 换 access_token，不用扫码登录：
+
+1. **凭证与探测**
+   - `official_client.py` 用 `client_credential` 换取 access_token（2 小时有效，内存缓存，提前 5 分钟刷新；过期报 42001 时自动刷新重试一次）；
+   - 启动先调 `get_materialcount` 做能力探测：报 48001 说明该号连素材接口也调不了，程序给出明确原因并建议改用通道 A，不会静默切换（切通道 A 需要扫码登录，不应在后台悄悄发生）。
+2. **拉取**
+   - `material_fetcher.py` 调 `batchget_material`（type=news，每页最多 20 篇）分页拉取素材库全部图文；
+   - 一个 media_id 可能含多篇图文（多图文消息），会展开成多篇文章；列表里某篇正文为空时，用 `get_material` 按 media_id 补取一次。
+3. **解析导出**：素材接口返回的 `content` 就是正文 HTML，套一层 `#js_content` 后复用同一套解析器与三种导出器。
+
+**个人订阅号用通道 C 之前必须确认：**
+
+- AppID / AppSecret：公众号后台 → 设置与开发 → 基本配置；调用方 IP 必须加进该页的 IP 白名单，否则报 61004；
+- Token（令牌）是消息服务器校验用的，本功能不需要填；
+- 只列出素材库里还存在的图文：已删除素材的已发布文章不在列表中，群发推送的历史文章也可能列不全，需要的请用通道 A/B 补齐；
+- 官方接口按日限额（已发布列表类接口每天 100 次调用），文章多时请分多天跑，不要短时间内反复重试。
+
 ### 解析与多格式导出
 
 - `parser.py` 抓取每篇文章 HTML，定位 `#activity-name`（标题）、`#publish_time`（时间）、`#js_content`（正文），深度优先遍历产出结构化内容块（段落/标题/引用/列表/图片）；图片取 `data-src`（微信懒加载属性）下载到本地缓存。
@@ -126,6 +149,10 @@ python main.py export       # 导出全部文章
 python main.py single https://mp.weixin.qq.com/s/xxxxx          # 单篇
 python main.py export --channel article --urls <链接1> <链接2>   # 多篇
 python main.py export --channel article --urls-file links.txt    # 从文件读取
+
+# 3c. 通道 C：官方 API 批量导出（个人订阅号，免扫码）
+# 先在 .env 里填 MP_APPID / MP_APPSECRET，并把本机出口 IP 加进公众号后台的 IP 白名单
+python main.py export --channel official   # 导出素材库全部图文
 ```
 
 ## 常用配置（.env）
@@ -133,7 +160,11 @@ python main.py export --channel article --urls-file links.txt    # 从文件读�
 | 配置项 | 默认 | 说明 |
 |---|---|---|
 | `MP_ACCOUNT_NAME` | - | 公众号名称（通道 api 必填） |
-| `CHANNEL` | api | `api`=后台接口；`article`=文章页直抓 |
+| `CHANNEL` | api | `api`=后台接口；`article`=文章页直抓；`official`=官方 API |
+| `MP_APPID` | - | 公众号 AppID（通道 official 必填） |
+| `MP_APPSECRET` | - | 公众号 AppSecret（通道 official 必填，等同密码，绝不提交） |
+| `OFFICIAL_PAGE_SIZE` | 20 | 官方接口每页条数（素材接口上限 20） |
+| `OFFICIAL_INTERVAL` | 1 | 官方接口翻页间隔秒 |
 | `EXPORT_FORMATS` | word,pdf,md | 导出格式，逗号分隔，任意组合 |
 | `PAGE_SIZE` | 5 | 每页文章数（平台上限 5） |
 | `MAX_PAGES` | 0 | 最大页数，0=抓完为止 |
@@ -152,6 +183,9 @@ python main.py export --channel article --urls-file links.txt    # 从文件读�
 - [ ] 列表分页：文章数 > 5 时正确翻页，`output/index.csv` 行数与后台文章总数一致。
 - [ ] 内容完整性：抽查 docx/md/pdf —— 标题、发布时间、正文段落、加粗/斜体、图片位置均正常；图片缺失不报错中断。
 - [ ] 通道 B：`python main.py single <文章链接>` 免登录直抓，生成三种格式文件；构造验证页场景确认抛出明确的反爬提示。
+- [ ] 通道 C：`python main.py export --channel official`，素材库文章数与 `output/index.csv` 行数一致；抽查正文、图片、发布时间正常。
+- [ ] 通道 C 权限：个人订阅号调 `freepublish` 应报 48001（本通道不用该接口）；素材接口若也报 48001，确认程序给出回退建议而非崩溃。
+- [ ] 离线测试：`pytest tests/ -v` 全部通过（含新增的 `test_official.py`）。
 - [ ] 反爬：将 `PAGE_INTERVAL` 调小制造频控，确认触发 `ret=200013` 后自动等待重试而非崩溃。
 - [ ] 登录态过期：删除 `session.json` 后运行，确认报错明确提示重新扫码。
 - [ ] 异常文章：删除/违规文章链接失效时，记录失败清单并继续导出其余文章。
@@ -166,6 +200,14 @@ python main.py export --channel article --urls-file links.txt    # 从文件读�
 
 **Q：通道 B 抓取报「检测到验证/异常页面」？**
 - 说明当前 IP 触发了微信文章页反爬。等待一段时间、降低 `ARTICLE_INTERVAL`，或复用已登录的 `session.json`（通道 B 会自动加载 cookies）。
+
+**Q：通道 C 报 48001 / 61004 怎么办？**
+- 48001：该账号无此接口权限。个人订阅号调发布接口一定会报 48001，本通道不用发布接口；如果素材接口也报 48001，说明该号连素材接口权限也被回收，改用通道 A（`python main.py export`，先扫码登录）。
+- 61004：调用方 IP 不在白名单。到公众号后台「设置与开发 → 基本配置 → IP 白名单」添加本机出口 IP（注意是出口公网 IP，不是 127.0.0.1）。
+- 40001：AppSecret 无效；40013：AppID 无效。请到同一页重新核对，不要把 Secret 贴到 issue 或群里。
+
+**Q：通道 C 导出的文章比后台看到的少？**
+- 通道 C 只列素材库里还存在的图文：已删除素材的已发布文章、以及部分群发推送的历史文章不在列表中。缺的篇目请用通道 A（后台接口）或通道 B（按链接直抓）补齐。
 
 **Q：PDF 导出报「未安装 WeasyPrint」？**
 - 执行 `pip install weasyprint`（Windows 需额外安装 GTK 运行时，见 WeasyPrint 官方文档）；或注释 `requirements.txt` 中该行、将 `EXPORT_FORMATS` 改为 `word,md` 跳过 PDF。
