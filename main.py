@@ -4,6 +4,7 @@
   python main.py login                 # 仅扫码登录，保存会话（通道 api 前置）
   python main.py export                # 后台接口批量导出（通道 api，需登录）
   python main.py export --channel official  # 官方 API 批量导出（需配 MP_APPID/MP_APPSECRET）
+  python main.py export --force            # 忽略增量同步状态，全量重新导出
   python main.py single <文章链接>      # 文章页直抓导出单篇（通道 article，免登录）
   python main.py export --urls u1 u2   # 文章页直抓导出多篇（通道 article，免登录）
   python main.py export --urls-file f  # 从文件读取链接列表（每行一个）
@@ -45,6 +46,8 @@ def main() -> int:
     parser.add_argument("--urls-file", help="从文件读取文章链接（每行一个）")
     parser.add_argument("--channel", choices=["api", "article", "official"],
                         help="覆盖 .env 中的 CHANNEL")
+    parser.add_argument("--force", action="store_true",
+                        help="忽略增量同步状态，全量重新导出（仅 api / official 通道）")
     parser.add_argument("--headless", action="store_true",
                         help="登录浏览器无头模式（默认有头，需扫码不建议）")
     args = parser.parse_args()
@@ -80,13 +83,13 @@ def main() -> int:
             run_export(urls=urls)
         elif settings.channel == "official":
             # 官方通道不需要 MP_ACCOUNT_NAME，缺凭证时由 pipeline 给出明确提示
-            run_export()
+            run_export(force=args.force)
         else:
             if not settings.account_name:
                 logger.error(
                     "未配置 MP_ACCOUNT_NAME，请复制 .env.example 为 .env 并填写公众号名称")
                 return 1
-            run_export()
+            run_export(force=args.force)
         return 0
     except KeyboardInterrupt:
         logger.info("用户中断")

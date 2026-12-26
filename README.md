@@ -39,7 +39,8 @@ Dwechatword/
 │   └── pipeline.py             # 三通道 + 多格式编排
 ├── tests/
 │   ├── test_smoke.py           # 冒烟测试（离线可跑）
-│   └── test_official.py        # 通道 C 离线测试（假会话模拟微信接口）
+│   ├── test_official.py        # 通道 C 离线测试（假会话模拟微信接口）
+│   └── test_sync_state.py      # 增量同步离线测试（状态文件与导出编排）
 └── output/                     # 导出结果（运行时生成，不入库）
 ```
 
@@ -120,6 +121,17 @@ Dwechatword/
 - 只列出素材库里还存在的图文：已删除素材的已发布文章不在列表中，群发推送的历史文章也可能列不全，需要的请用通道 A/B 补齐；
 - 官方接口按日限额（已发布列表类接口每天 100 次调用），文章多时请分多天跑，不要短时间内反复重试。
 
+### 增量同步与断点续跑（通道 api / official）
+
+批量导出（通道 api / official）默认走增量同步，状态记在 `output/.sync_state.json`：
+
+- **跳过未变更**：按文章链接（素材接口多图文用 `media_id + 标题`）记录已导出的更新时间，下次只下新增和更新过的文章；
+- **断点续跑**：每篇成功后立即写状态文件，中途断网、按 Ctrl+C 中断后，下次运行从断点继续，不用从头再来；
+- **失败重试**：单篇失败不中断整体，跑完失败清单单独重试一次；仍失败的记入状态文件，下次运行自动再试；
+- **强制全量**：`python main.py export --force` 忽略状态，全部重新导出。
+
+通道 article 是按给定链接逐篇直抓，调用方每次显式指定链接，不适用增量跳过。
+
 ### 解析与多格式导出
 
 - `parser.py` 抓取每篇文章 HTML，定位 `#activity-name`（标题）、`#publish_time`（时间）、`#js_content`（正文），深度优先遍历产出结构化内容块（段落/标题/引用/列表/图片）；图片取 `data-src`（微信懒加载属性）下载到本地缓存。
@@ -153,6 +165,7 @@ python main.py export --channel article --urls-file links.txt    # 从文件读�
 # 3c. 通道 C：官方 API 批量导出（个人订阅号，免扫码）
 # 先在 .env 里填 MP_APPID / MP_APPSECRET，并把本机出口 IP 加进公众号后台的 IP 白名单
 python main.py export --channel official   # 导出素材库全部图文
+python main.py export --channel official --force   # 忽略增量状态，全量重导
 ```
 
 ## 常用配置（.env）
@@ -185,7 +198,9 @@ python main.py export --channel official   # 导出素材库全部图文
 - [ ] 通道 B：`python main.py single <文章链接>` 免登录直抓，生成三种格式文件；构造验证页场景确认抛出明确的反爬提示。
 - [ ] 通道 C：`python main.py export --channel official`，素材库文章数与 `output/index.csv` 行数一致；抽查正文、图片、发布时间正常。
 - [ ] 通道 C 权限：个人订阅号调 `freepublish` 应报 48001（本通道不用该接口）；素材接口若也报 48001，确认程序给出回退建议而非崩溃。
-- [ ] 离线测试：`pytest tests/ -v` 全部通过（含新增的 `test_official.py`）。
+- [ ] 增量同步：同一通道连跑两次，第二次应跳过全部未变更文章（日志显示跳过篇数与第一次导出篇数一致）；改一篇文章后重跑，只重导那一篇；`--force` 全量重导。
+- [ ] 断点续跑：导出中途按 Ctrl+C 中断，再跑一次应从断点继续，不重复导出已成功的文章。
+- [ ] 离线测试：`pytest tests/ -v` 全部通过（含新增的 `test_official.py`、`test_sync_state.py`）。
 - [ ] 反爬：将 `PAGE_INTERVAL` 调小制造频控，确认触发 `ret=200013` 后自动等待重试而非崩溃。
 - [ ] 登录态过期：删除 `session.json` 后运行，确认报错明确提示重新扫码。
 - [ ] 异常文章：删除/违规文章链接失效时，记录失败清单并继续导出其余文章。

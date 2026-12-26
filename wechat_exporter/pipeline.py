@@ -15,8 +15,10 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from .config import settings
 from .docx_writer import build_docx
@@ -27,6 +29,7 @@ from .material_fetcher import collect_material_articles
 from .official_client import OfficialClient
 from .parser import Article, fetch_html, parse_article
 from .article_fetcher import build_fetcher_from_session
+from .sync_state import SyncState, article_key, article_time
 
 logger = logging.getLogger("dwechatword.pipeline")
 
@@ -49,7 +52,7 @@ def export_article(article: Article, out_dir: Path | None = None) -> list[Path]:
 
 
 # ------------------------------------------------------------------ 通道 A
-def _run_api_channel() -> list[Path]:
+def _run_api_channel(force: bool = False) -> list[Path]:
     """后台接口批量导出。"""
     session = get_session(auto_login=True)
     client = WeChatMPClient(session["token"], session["cookies"])
@@ -70,27 +73,18 @@ def _run_api_channel() -> list[Path]:
 
     _write_index(articles)
 
-    exported: list[Path] = []
-    failed: list[str] = []
-    for i, meta in enumerate(articles, 1):
+    def _to_article(meta: dict[str, Any]) -> Article:
         url = meta.get("link", "")
-        title = meta.get("title", "")
-        logger.info("[%s/%s] 抓取文章：%s", i, len(articles), title)
-        try:
-            html = fetch_html(url)
-            article = parse_article(
-                html, url=url, title_hint=title,
-                publish_time_hint=meta.get("create_time"),
-                digest_hint=meta.get("digest", ""),
-            )
-            exported.extend(export_article(article))
-        except Exception as e:  # noqa: BLE001 单篇失败不中断整体
-            logger.error("文章《%s》导出失败：%s", title, e)
-            failed.append(title)
-        if i < len(articles):
-            time.sleep(settings.article_interval + random.uniform(0, 2))
+        html = fetch_html(url)
+        return parse_article(
+            html, url=url, title_hint=meta.get("title", ""),
+            publish_time_hint=meta.get("create_time"),
+            digest_hint=meta.get("digest", ""),
+        )
 
-    _summarize(exported, failed)
+    exported, failed, skipped = _export_metas(articles, SyncState(), force,
+                                               _to_article)
+    _summarize(exported, failed, skipped)
     return exported
 
 
@@ -128,7 +122,7 @@ def _run_article_channel(urls: list[str]) -> list[Path]:
 
 
 # ------------------------------------------------------------------ 通道 C
-def _run_official_channel() -> list[Path]:
+def _run_official_channel(force: bool = False) -> list[Path]:
     """官方 API 批量导出（个人订阅号走素材接口）。
 
     流程：能力探测（get_materialcount）→ 分页拉素材列表 → 正文 HTML
@@ -162,29 +156,79 @@ def _run_official_channel() -> list[Path]:
 
     _write_index(articles)
 
+    def _to_article(meta: dict[str, Any]) -> Article:
+        # 素材接口给的 content 就是正文 HTML，套一层 #js_content 复用解析器
+        html = ('<html><body><div id="js_content">'
+                + meta.get("content_html", "") + '</div></body></html>')
+        return parse_article(
+            html, url=meta.get("link", ""), title_hint=meta.get("title", ""),
+            publish_time_hint=meta.get("create_time"),
+            digest_hint=meta.get("digest", ""),
+        )
+
+    exported, failed, skipped = _export_metas(articles, SyncState(), force,
+                                               _to_article)
+    _summarize(exported, failed, skipped)
+    return exported
+
+
+# ------------------------------------------------------------------ 增量导出
+def _export_metas(metas: list[dict[str, Any]], state: SyncState, force: bool,
+                  to_article: Callable[[dict[str, Any]], Article]
+                  ) -> tuple[list[Path], list[str], int]:
+    """按增量状态导出一批文章，返回（导出的文件，失败的标题，跳过的篇数）。
+
+    - 未变更的文章直接跳过（force=True 时全部重导）；
+    - 每篇成功后立即写状态文件，中断后下次运行可从断点续跑；
+    - 失败的文章在末尾单独重试一次，仍失败的记入状态文件，下次运行再试。
+    """
+    total = len(metas)
+    todo: list[tuple[int, dict[str, Any]]] = []
+    skipped = 0
+    for idx, meta in enumerate(metas, 1):
+        key = article_key(meta)
+        if not force and state.is_up_to_date(key, article_time(meta)):
+            skipped += 1
+            continue
+        todo.append((idx, meta))
+    if skipped:
+        logger.info("增量同步：跳过 %s 篇未变更文章", skipped)
+
     exported: list[Path] = []
-    failed: list[str] = []
-    for i, meta in enumerate(articles, 1):
+    failed: list[tuple[dict[str, Any], str]] = []  # (meta, 标题)
+
+    def _do_once(meta: dict[str, Any]) -> list[Path]:
+        article = to_article(meta)
+        paths = export_article(article)
+        state.mark_exported(article_key(meta), meta.get("title", ""),
+                            article_time(meta), [p.name for p in paths])
+        return paths
+
+    for pos, (idx, meta) in enumerate(todo, 1):
         title = meta.get("title", "")
-        logger.info("[%s/%s] 导出文章：%s", i, len(articles), title)
+        logger.info("[%s/%s] 导出文章：%s", idx, total, title)
         try:
-            # 素材接口给的 content 就是正文 HTML，套一层 #js_content 复用解析器
-            html = ('<html><body><div id="js_content">'
-                    + meta.get("content_html", "") + '</div></body></html>')
-            article = parse_article(
-                html, url=meta.get("link", ""), title_hint=title,
-                publish_time_hint=meta.get("create_time"),
-                digest_hint=meta.get("digest", ""),
-            )
-            exported.extend(export_article(article))
+            exported.extend(_do_once(meta))
         except Exception as e:  # noqa: BLE001 单篇失败不中断整体
             logger.error("文章《%s》导出失败：%s", title, e)
-            failed.append(title)
-        if i < len(articles):
+            failed.append((meta, title))
+        if pos < len(todo):
             time.sleep(settings.article_interval + random.uniform(0, 2))
 
-    _summarize(exported, failed)
-    return exported
+    if failed:
+        logger.info("失败 %s 篇，等待 10 秒后单独重试一次", len(failed))
+        time.sleep(10)
+        retry, failed = failed, []
+        for meta, title in retry:
+            try:
+                exported.extend(_do_once(meta))
+                logger.info("重试成功：%s", title)
+            except Exception as e:  # noqa: BLE001 重试失败记入状态，下次再试
+                logger.error("文章《%s》重试仍失败：%s", title, e)
+                failed.append((meta, title))
+                state.mark_failed(article_key(meta), title, str(e))
+
+    return exported, [title for _, title in failed], skipped
 
 
 # ------------------------------------------------------------------ 工具
@@ -199,24 +243,29 @@ def _write_index(articles: list[dict]) -> None:
     logger.info("文章索引已写入 %s", index_path)
 
 
-def _summarize(exported: list[Path], failed: list[str]) -> None:
-    logger.info("导出完成：成功 %s 个文件，失败 %s 篇", len(exported), len(failed))
+def _summarize(exported: list[Path], failed: list[str], skipped: int = 0) -> None:
+    logger.info("导出完成：成功 %s 个文件，跳过未变更 %s 篇，失败 %s 篇",
+                len(exported), skipped, len(failed))
     if failed:
-        logger.warning("失败清单：%s", "；".join(failed))
+        logger.warning("失败清单（下次运行会自动重试）：%s", "；".join(failed))
 
 
 # ------------------------------------------------------------------ 入口
-def run_export(urls: list[str] | None = None) -> list[Path]:
-    """统一导出入口：按 settings.channel 分派通道。"""
+def run_export(urls: list[str] | None = None, force: bool = False) -> list[Path]:
+    """统一导出入口：按 settings.channel 分派通道。
+
+    force=True 时忽略增量同步状态，全量重新导出（仅 api / official 通道；
+    article 通道按给定链接逐篇直抓，不适用增量跳过）。
+    """
     settings.ensure_dirs()
 
     channel = settings.channel
     if channel == "article":
         return _run_article_channel(urls or [])
     if channel == "api":
-        return _run_api_channel()
+        return _run_api_channel(force)
     if channel == "official":
-        return _run_official_channel()
+        return _run_official_channel(force)
 
     logger.warning("未知通道 %r，回退到 api 通道", channel)
-    return _run_api_channel()
+    return _run_api_channel(force)

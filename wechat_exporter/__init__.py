@@ -6,4 +6,4 @@
   - official：官方 API 批量导出（AppID + AppSecret，个人订阅号走素材接口）。
 """
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
