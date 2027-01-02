@@ -18,7 +18,7 @@
 
 ```
 Dwechatword/
-├── main.py                     # 命令行入口（login / export / single）
+├── main.py                     # 命令行入口（login / export / single / dedupe）
 ├── requirements.txt            # 依赖清单
 ├── .env.example                # 配置模板（复制为 .env 使用）
 ├── .gitignore
@@ -36,12 +36,24 @@ Dwechatword/
 │   ├── docx_writer.py          # Word 导出
 │   ├── markdown_writer.py      # Markdown 导出
 │   ├── pdf_writer.py           # PDF 导出（WeasyPrint）
+│   ├── naming.py               # 第 4 周：导出命名、按月归档、同名序号
+│   ├── images.py               # 第 4 周：图片内容哈希去重、封面图下载
+│   ├── sync_state.py           # 增量同步状态（output/.sync_state.json）
+│   ├── dedup.py                # 多通道去重合并、统一索引（output/index.csv）
 │   └── pipeline.py             # 三通道 + 多格式编排
 ├── tests/
 │   ├── test_smoke.py           # 冒烟测试（离线可跑）
 │   ├── test_official.py        # 通道 C 离线测试（假会话模拟微信接口）
-│   └── test_sync_state.py      # 增量同步离线测试（状态文件与导出编排）
+│   ├── test_sync_state.py      # 增量同步离线测试（状态文件与导出编排）
+│   └── test_dedup.py           # 多通道去重合并离线测试（链接规范化/索引/补漏）
 └── output/                     # 导出结果（运行时生成，不入库）
+    ├── index.csv               # 统一索引（首次发表时间升序）
+    ├── images.log              # 图片去重记录（第 4 周）
+    ├── covers/                 # 文章封面图，按内容哈希命名（第 4 周）
+    └── 2023-11/               # 按首次发表时间 YYYY-MM 归档（第 4 周）
+        ├── 2023-11-15-标题.docx
+        ├── 2023-11-15-标题.pdf
+        └── 2023-11-15-标题-v1.0.md
 ```
 
 ## 主要第三方库
@@ -134,12 +146,18 @@ Dwechatword/
 
 ### 解析与多格式导出
 
-- `parser.py` 抓取每篇文章 HTML，定位 `#activity-name`（标题）、`#publish_time`（时间）、`#js_content`（正文），深度优先遍历产出结构化内容块（段落/标题/引用/列表/图片）；图片取 `data-src`（微信懒加载属性）下载到本地缓存。
+- `parser.py` 抓取每篇文章 HTML，定位 `#activity-name`（标题）、`#publish_time`（时间）、`#js_content`（正文），深度优先遍历产出结构化内容块（段落/标题/引用/列表/图片）；图片取 `data-src`（微信懒加载属性）下载到本地缓存；封面地址取页面 `og:image`。
 - 三种导出器共享同一套 `Article/Block` 结构：
-  - **Word**：标题 → Heading 1，元信息 → 灰色小字区，正文 → 宋体小四、1.5 倍行距、首行缩进，图片居中按页宽缩放；
-  - **Markdown**：ATX 标题、引用块元信息、加粗/斜体行内样式、图片相对路径引用；
-  - **PDF**：先渲染为自包含 HTML（图片 base64 内联、中文字体声明），再由 WeasyPrint 转 PDF。
-- 文件命名统一：`yyyy-mm-dd-文章标题-vX.X.<扩展名>`（日期为发布日期）。
+  - **Word**：标题 → Heading 1，元信息 → 灰色小字区，封面图插在元信息区之后、正文之前，正文 → 宋体小四、1.5 倍行距、首行缩进，图片居中按页宽缩放；
+  - **Markdown**：ATX 标题、引用块元信息、封面一行 `![封面](../covers/xxx.jpg)`、加粗/斜体行内样式、图片相对路径引用；
+  - **PDF**：先渲染为自包含 HTML（封面与图片 base64 内联、中文字体声明），再由 WeasyPrint 转 PDF。
+- 文件命名与归档（第 4 周，`wechat_exporter/naming.py`）：
+  - **docx / pdf**：`首次发表时间-文章标题.<扩展名>`，如 `2023-11-15-标题.docx` / `2023-11-15-标题.pdf`，两版本同名仅后缀不同，**不带 `-版本号` 后缀**；时间取文章首次发表时间（`create_time` / 页面发布时间的日期部分，`YYYY-MM-DD`）；取不到时间时日期写 `unknown-date`；
+  - **md**：命名保持现状不变（`日期-标题-vX.X.md`，版本号仍由 `DOC_VERSION` 控制）；
+  - **同日同名**：一次导出运行内，第一篇保持原名，后面的依次加 `-01`、`-02` … 序号（如 `2023-11-15-标题-01.docx`），docx 与 pdf 取同一序号；跨运行重导同一篇文章会覆盖同名旧文件，不会无限产生序号；
+  - **按月归档**：三种格式都按首次发表时间进 `YYYY-MM/` 子目录（如 `output/2023-11/…`），取不到时间时进 `unknown/`。
+- 封面图（第 4 周，`wechat_exporter/images.py`）：导出时下载文章封面图，存到输出目录下的统一 `covers/` 目录，文件名按图片内容 SHA-256 命名（同一封面多篇文章共用只存一份）；docx/pdf/md 各自引用该封面文件；无封面或下载失败时不报错，照常导出正文。官方通道（素材接口）的元数据里没有封面地址（只有 thumb_media_id，取图需另调官方接口），该通道暂无封面。
+- 图片去重（第 4 周）：正文图片下载时先按规范化 URL 做运行内缓存（同一 URL 不重复下载），再按下载到的字节内容算 SHA-256，不同 URL 但内容相同的图片也只存一份（存 `.image_cache/<sha256>.<ext>`）；去重命中记入 `output/images.log`（一行一条，含首次来源 URL）。
 
 ---
 
@@ -166,7 +184,20 @@ python main.py export --channel article --urls-file links.txt    # 从文件读�
 # 先在 .env 里填 MP_APPID / MP_APPSECRET，并把本机出口 IP 加进公众号后台的 IP 白名单
 python main.py export --channel official   # 导出素材库全部图文
 python main.py export --channel official --force   # 忽略增量状态，全量重导
+
+# 4. 多通道去重合并（离线，不登录不联网）
+python main.py dedupe                # 整理本地状态文件与统一索引 output/index.csv
+python main.py dedupe --urls-file links.txt   # 另加一组链接参与合并（补漏）
 ```
+
+每次 `export` 都会自动做多通道去重并生成统一索引 `output/index.csv`
+（首次发表时间、标题、链接、来源通道、media_id、更新时间、本地文件、状态、
+封面文件、docx 文件、pdf 文件、归档月份，按首次发表时间升序）；
+本地文件列记的是相对输出根目录的路径（含 `YYYY-MM/` 归档子目录）；
+同一篇文章在三个通道都出现过时只留一份，来源通道列记为 `api+official`，
+被去重掉的重复项记入 `output/dedup.log`。去重规则：先按规范化链接
+（统一 http/https、去掉 tracking 参数与尾部斜杠），再用标题 + 首次发表时间
+做二次判定（仅链接缺失时，标题相同但内容不同的文章不会被误删）。
 
 ## 常用配置（.env）
 
@@ -187,7 +218,7 @@ python main.py export --channel official --force   # 忽略增量状态，全量
 | `ARTICLE_TIMEOUT` | 30 | 文章页抓取超时秒 |
 | `ARTICLE_RETRIES` | 3 | 直抓失败/触发验证的重试次数 |
 | `ARTICLE_RETRY_WAIT` | 3 | 重试退避基础秒（指数递增） |
-| `DOC_VERSION` | v1.0 | 文件名版本号 |
+| `DOC_VERSION` | v1.0 | 文件名版本号，**第 4 周起仅 md 文件名使用**（docx / pdf 已去掉版本号后缀） |
 
 ## 测试要点（自有账号实测清单）
 
@@ -198,9 +229,11 @@ python main.py export --channel official --force   # 忽略增量状态，全量
 - [ ] 通道 B：`python main.py single <文章链接>` 免登录直抓，生成三种格式文件；构造验证页场景确认抛出明确的反爬提示。
 - [ ] 通道 C：`python main.py export --channel official`，素材库文章数与 `output/index.csv` 行数一致；抽查正文、图片、发布时间正常。
 - [ ] 通道 C 权限：个人订阅号调 `freepublish` 应报 48001（本通道不用该接口）；素材接口若也报 48001，确认程序给出回退建议而非崩溃。
+- [ ] 去重合并：同一篇文章在三通道出现时 `output/index.csv` 只留一行，来源通道列为 `api+official`；`python main.py dedupe` 离线重写索引与去重日志。
 - [ ] 增量同步：同一通道连跑两次，第二次应跳过全部未变更文章（日志显示跳过篇数与第一次导出篇数一致）；改一篇文章后重跑，只重导那一篇；`--force` 全量重导。
 - [ ] 断点续跑：导出中途按 Ctrl+C 中断，再跑一次应从断点继续，不重复导出已成功的文章。
-- [ ] 离线测试：`pytest tests/ -v` 全部通过（含新增的 `test_official.py`、`test_sync_state.py`）。
+- [ ] 导出质量（第 4 周）：抽查 docx/pdf 文件名为 `2023-11-15-标题.docx` / `.pdf`（无 `-v1.0` 后缀），md 仍为 `2023-11-15-标题-v1.0.md`；三种格式都在 `output/<YYYY-MM>/` 子目录下；同日同名两篇文章第二篇带 `-01`；有封面的文章 docx/pdf/md 里能看到封面，无封面的文章不报错；`output/index.csv` 新增封面文件、docx 文件、pdf 文件、归档月份四列；重复图片只存一份，`output/images.log` 有去重记录。
+- [ ] 离线测试：`pytest tests/ -v` 全部通过（含新增的 `test_export_quality.py`）。
 - [ ] 反爬：将 `PAGE_INTERVAL` 调小制造频控，确认触发 `ret=200013` 后自动等待重试而非崩溃。
 - [ ] 登录态过期：删除 `session.json` 后运行，确认报错明确提示重新扫码。
 - [ ] 异常文章：删除/违规文章链接失效时，记录失败清单并继续导出其余文章。

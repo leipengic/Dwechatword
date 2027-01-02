@@ -16,6 +16,7 @@ from typing import Any
 import requests
 
 from .config import settings
+from .dedup import normalize_link
 from .exceptions import RateLimitError, SessionExpiredError, WeChatExporterError
 
 logger = logging.getLogger("dwechatword.fetcher")
@@ -149,9 +150,11 @@ def collect_all_articles(client: WeChatMPClient, fakeid: str) -> list[dict]:
             logger.info("第 %s 页无更多数据，采集结束", page)
             break
 
-        fresh = [a for a in msg_list if a.get("link") not in seen_links]
+        # 同一篇文章翻页时可能以不同链接写法重复出现，按规范化链接去重
+        fresh = [a for a in msg_list
+                 if normalize_link(a.get("link", "")) not in seen_links]
         for a in fresh:
-            seen_links.add(a.get("link"))
+            seen_links.add(normalize_link(a.get("link", "")))
         all_articles.extend(fresh)
         logger.info("第 %s 页：获取 %s 篇（累计 %s/%s）",
                     page, len(fresh), len(all_articles), total or "?")

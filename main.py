@@ -8,6 +8,8 @@
   python main.py single <文章链接>      # 文章页直抓导出单篇（通道 article，免登录）
   python main.py export --urls u1 u2   # 文章页直抓导出多篇（通道 article，免登录）
   python main.py export --urls-file f  # 从文件读取链接列表（每行一个）
+  python main.py dedupe                # 对本地已有数据去重合并，重写统一索引
+  python main.py dedupe --urls-file f  # 另加一组链接参与去重合并（补漏）
 
 导出格式由 .env 的 EXPORT_FORMATS 控制（word,pdf,md 任意组合）。
 """
@@ -20,7 +22,7 @@ import sys
 from wechat_exporter.config import settings
 from wechat_exporter.logger import setup_logging
 from wechat_exporter.login import login_and_save_session
-from wechat_exporter.pipeline import run_export
+from wechat_exporter.pipeline import run_dedupe, run_export
 
 
 def _read_urls_file(path: str) -> list[str]:
@@ -36,8 +38,9 @@ def main() -> int:
     )
     parser.add_argument(
         "command",
-        choices=["login", "export", "single"],
-        help="login=扫码登录；export=导出文章；single=单篇直抓",
+        choices=["login", "export", "single", "dedupe"],
+        help="login=扫码登录；export=导出文章；single=单篇直抓；"
+             "dedupe=本地去重合并，重写统一索引（不联网）",
     )
     parser.add_argument(
         "urls", nargs="*", metavar="URL",
@@ -62,6 +65,11 @@ def main() -> int:
     try:
         if args.command == "login":
             login_and_save_session(headless=args.headless)
+            return 0
+
+        if args.command == "dedupe":
+            # 本地去重合并：不联网、不登录，只整理状态文件与索引
+            run_dedupe(urls_file=args.urls_file)
             return 0
 
         if args.command == "single":

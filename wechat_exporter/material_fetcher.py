@@ -19,6 +19,7 @@ import time
 from typing import Any
 
 from .config import settings
+from .dedup import normalize_link
 from .official_client import OfficialClient
 
 logger = logging.getLogger("dwechatword.material_fetcher")
@@ -92,7 +93,8 @@ def collect_material_articles(client: OfficialClient) -> list[dict[str, Any]]:
                 if not meta["content_html"]:
                     logger.warning("文章《%s》正文为空，已跳过", meta["title"])
                     continue
-                key = meta["link"] or f"{media_id}:{meta['title']}"
+                # 同一篇文章在素材库里可能以不同链接写法重复出现，按规范化链接去重
+                key = normalize_link(meta["link"]) or f"{media_id}:{meta['title']}"
                 if key in seen_urls:
                     continue
                 seen_urls.add(key)

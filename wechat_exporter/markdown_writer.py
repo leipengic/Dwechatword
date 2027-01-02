@@ -5,23 +5,26 @@
   - 元信息（发布时间/摘要/原文链接）→ 引用块
   - 正文段落 → 普通段落，保留加粗/斜体
   - 引用块 → `>` 前缀，列表 → `-`，图片 → 相对路径
+
+第 4 周：md 命名保持现状不变（`日期-标题-vX.X.md`），
+但同样按首次发表时间进 `YYYY-MM/` 子目录归档，同日同名时
+由分配器加 `-01` … 序号；有封面时在元信息区后加一行封面引用。
 """
 
 from __future__ import annotations
 
 import logging
-import re
+import os
 from pathlib import Path
 
 from .config import settings
+from .naming import (archive_month, current_allocator, resolve_output_path,
+                     sanitize_filename as _sanitize_filename)
 from .parser import Article, Block
 
+__all__ = ["build_markdown", "_sanitize_filename"]
+
 logger = logging.getLogger("dwechatword.markdown_writer")
-
-
-def _sanitize_filename(name: str, max_len: int = 60) -> str:
-    name = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", name).strip(" .")
-    return name[:max_len] or "untitled"
 
 
 def _inline_md(runs) -> str:
@@ -39,9 +42,14 @@ def _inline_md(runs) -> str:
     return "".join(out)
 
 
-def build_markdown(article: Article, out_dir: Path | None = None) -> Path:
+def build_markdown(article: Article, out_dir: Path | None = None,
+                   allocator=None) -> Path:
+    """渲染 Markdown。
+
+    命名保持现状（`日期-标题-vX.X.md`），但按月归档进 `YYYY-MM/` 子目录；
+    同日同名时由分配器加 `-01` … 序号。有封面时在元信息区后加一行引用。
+    """
     out_dir = out_dir or settings.output_dir
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     lines: list[str] = []
     lines.append(f"# {article.title}")
@@ -52,6 +60,18 @@ def build_markdown(article: Article, out_dir: Path | None = None) -> Path:
     if article.url:
         lines.append(f"> 原文链接：{article.url}")
     lines.append("")
+
+    # 封面图（有才写）：元信息区之后、正文之前，相对路径引用
+    # （md 文件在 output/<YYYY-MM>/，封面在 output/covers/，
+    #  相对路径形如 ../covers/<哈希>.jpg；落盘目录在下面才确定，
+    #  这里先按归档月份算相对路径）
+    cover_rel = ""
+    if article.cover_path and Path(article.cover_path).exists():
+        month_dir = out_dir / archive_month(article.publish_time)
+        cover_rel = os.path.relpath(str(article.cover_path), str(month_dir))
+    if cover_rel:
+        lines.append(f"![封面]({cover_rel})")
+        lines.append("")
 
     for block in article.blocks:
         if block.type == "image" and block.image_path:
@@ -79,9 +99,11 @@ def build_markdown(article: Article, out_dir: Path | None = None) -> Path:
             lines.append(text)
         lines.append("")
 
-    date_part = article.publish_time[:10] if len(article.publish_time) >= 10 else "unknown-date"
-    filename = f"{date_part}-{_sanitize_filename(article.title)}-{settings.doc_version}.md"
-    out_path = out_dir / filename
+    # md 命名保持现状：日期-标题-版本号.md；按月归档进 YYYY-MM/ 子目录
+    out_path = resolve_output_path(
+        out_dir, article.title, article.publish_time, "md",
+        allocator=allocator or current_allocator(),
+        version_suffix=f"-{settings.doc_version}")
     out_path.write_text("\n".join(lines), encoding="utf-8")
     logger.info("已导出 Markdown：%s", out_path.name)
     return out_path

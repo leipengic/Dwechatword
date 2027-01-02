@@ -18,8 +18,9 @@ def _meta(title: str, link: str = "", update_time: int = 1700000100,
 
 # ------------------------------------------------------------------ key/time
 def test_article_key_prefers_link():
+    # 第 3 周起 key 用规范化链接（不带协议头，tracking 参数已去掉）
     assert article_key(_meta("A", link="https://mp.weixin.qq.com/s/abc")) == \
-        "https://mp.weixin.qq.com/s/abc"
+        "mp.weixin.qq.com/s/abc"
 
 
 def test_article_key_falls_back_to_media_id():

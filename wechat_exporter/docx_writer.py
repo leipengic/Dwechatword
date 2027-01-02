@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
 
 from docx import Document
@@ -19,7 +18,11 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from .config import settings
+from .naming import (current_allocator, resolve_output_path,
+                     sanitize_filename as _sanitize_filename)
 from .parser import Article, Block
+
+__all__ = ["build_docx", "_sanitize_filename"]
 
 logger = logging.getLogger("dwechatword.docx_writer")
 
@@ -35,14 +38,16 @@ def _set_font(run, name_ascii: str = "Times New Roman",
         run.font.size = Pt(size)
 
 
-def _sanitize_filename(name: str, max_len: int = 60) -> str:
-    name = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", name).strip(" .")
-    return name[:max_len] or "untitled"
+def build_docx(article: Article, out_dir: Path | None = None,
+               allocator=None) -> Path:
+    """渲染 .docx。
 
-
-def build_docx(article: Article, out_dir: Path | None = None) -> Path:
+    落盘路径：第 4 周命名 `YYYY-MM-DD-标题.docx`（不带版本号），
+    按首次发表时间进 `YYYY-MM/` 子目录；同日同名时由分配器加 `-01` …
+    序号（一次导出运行内有效，见 naming.filename_run）。
+    有封面时插在元信息区之后、正文之前。
+    """
     out_dir = out_dir or settings.output_dir
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     doc = Document()
 
@@ -70,15 +75,18 @@ def build_docx(article: Article, out_dir: Path | None = None) -> Path:
         run.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
     doc.add_paragraph()  # 空行分隔
 
+    # 封面图（有才插）：元信息区之后、正文之前
+    if article.cover_path and Path(article.cover_path).exists():
+        _render_image(doc, Path(article.cover_path))
+
     # 正文块
     for block in article.blocks:
         _render_block(doc, block)
 
-    # 文件命名：yyyy-mm-dd-标题-版本号.docx（日期取发布日期）
-    date_part = article.publish_time[:10] if len(article.publish_time) >= 10 else "unknown-date"
-    filename = (f"{date_part}-{_sanitize_filename(article.title)}"
-                f"-{settings.doc_version}.docx")
-    out_path = out_dir / filename
+    # 第 4 周命名：yyyy-mm-dd-标题.docx（不带版本号），按月归档
+    out_path = resolve_output_path(
+        out_dir, article.title, article.publish_time, "docx",
+        allocator=allocator or current_allocator())
     doc.save(out_path)
     logger.info("已导出：%s", out_path.name)
     return out_path

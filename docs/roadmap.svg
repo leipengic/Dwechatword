@@ -2,10 +2,10 @@
 <rect width="100%" height="100%" fill="#ffffff"/>
 <style>text{font-family:"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}</style>
 <text x="56" y="78" font-size="34" font-weight="bold" fill="#1f2328">Dwechatword · 两个月规划进度</text>
-<text x="56" y="124" font-size="19" fill="#6e7781">2026-12-26 更新 · 8 周规划，已完成 2 周</text>
+<text x="56" y="124" font-size="19" fill="#6e7781">2026-12-30 更新 · 8 周规划，已完成 4 周</text>
 <rect x="56" y="166" width="988" height="18" rx="9" fill="#eef1f4"/>
-<rect x="56" y="166" width="247" height="18" rx="9" fill="#2da44e"/>
-<text x="315" y="182" font-size="18" font-weight="bold" fill="#2da44e">25%</text>
+<rect x="56" y="166" width="494" height="18" rx="9" fill="#2da44e"/>
+<text x="562" y="182" font-size="18" font-weight="bold" fill="#2da44e">50%</text>
 <line x1="56" y1="214" x2="1044" y2="214" stroke="#e6e9ec" stroke-width="1"/>
 <circle cx="66" cy="245" r="6" fill="#2da44e"/>
 <text x="86" y="252" font-size="21" font-weight="bold" fill="#1f2328">第 1 周</text>
@@ -19,23 +19,23 @@
 <rect x="788" y="290" width="256" height="34" rx="17" fill="#dcf5e2"/>
 <text x="802" y="313" font-size="18" font-weight="bold" fill="#1a7f37">已完成 · v2.2.0</text>
 <line x1="56" y1="338" x2="1044" y2="338" stroke="#e6e9ec" stroke-width="1"/>
-<circle cx="66" cy="369" r="6" fill="#0969da"/>
+<circle cx="66" cy="369" r="6" fill="#2da44e"/>
 <text x="86" y="376" font-size="21" font-weight="bold" fill="#1f2328">第 3 周</text>
 <text x="226" y="376" font-size="21" fill="#1f2328">多通道去重合并</text>
-<rect x="959" y="352" width="85" height="34" rx="17" fill="#ddf4ff"/>
-<text x="973" y="375" font-size="18" font-weight="bold" fill="#0969da">下一步</text>
+<rect x="788" y="352" width="256" height="34" rx="17" fill="#dcf5e2"/>
+<text x="802" y="375" font-size="18" font-weight="bold" fill="#1a7f37">已完成 · v2.3.0</text>
 <line x1="56" y1="400" x2="1044" y2="400" stroke="#e6e9ec" stroke-width="1"/>
-<circle cx="66" cy="431" r="6" fill="#b4bac1"/>
+<circle cx="66" cy="431" r="6" fill="#2da44e"/>
 <text x="86" y="438" font-size="21" font-weight="bold" fill="#1f2328">第 4 周</text>
 <text x="226" y="438" font-size="21" fill="#1f2328">导出质量（docx + pdf 双版本）</text>
-<rect x="959" y="414" width="85" height="34" rx="17" fill="#f2f4f7"/>
-<text x="973" y="437" font-size="18" font-weight="bold" fill="#6e7781">待开始</text>
+<rect x="788" y="414" width="256" height="34" rx="17" fill="#dcf5e2"/>
+<text x="802" y="437" font-size="18" font-weight="bold" fill="#1a7f37">已完成 · v2.4.0</text>
 <line x1="56" y1="462" x2="1044" y2="462" stroke="#e6e9ec" stroke-width="1"/>
-<circle cx="66" cy="493" r="6" fill="#b4bac1"/>
+<circle cx="66" cy="493" r="6" fill="#0969da"/>
 <text x="86" y="500" font-size="21" font-weight="bold" fill="#1f2328">第 5–6 周</text>
 <text x="226" y="500" font-size="21" fill="#1f2328">定时自动备份 + 通知</text>
-<rect x="959" y="476" width="85" height="34" rx="17" fill="#f2f4f7"/>
-<text x="973" y="499" font-size="18" font-weight="bold" fill="#6e7781">待开始</text>
+<rect x="959" y="476" width="85" height="34" rx="17" fill="#ddf4ff"/>
+<text x="973" y="499" font-size="18" font-weight="bold" fill="#0969da">下一步</text>
 <line x1="56" y1="524" x2="1044" y2="524" stroke="#e6e9ec" stroke-width="1"/>
 <circle cx="66" cy="555" r="6" fill="#b4bac1"/>
 <text x="86" y="562" font-size="21" font-weight="bold" fill="#1f2328">第 7 周</text>
@@ -49,5 +49,5 @@
 <rect x="959" y="600" width="85" height="34" rx="17" fill="#f2f4f7"/>
 <text x="973" y="623" font-size="18" font-weight="bold" fill="#6e7781">待开始</text>
 <line x1="56" y1="648" x2="1044" y2="648" stroke="#e6e9ec" stroke-width="1"/>
-<text x="56" y="692" font-size="16" fill="#6e7781">详情见仓库 ROADMAP.md · 当前版本 v2.2.0</text>
+<text x="56" y="692" font-size="16" fill="#6e7781">详情见仓库 ROADMAP.md · 当前版本 v2.4.0</text>
 </svg>

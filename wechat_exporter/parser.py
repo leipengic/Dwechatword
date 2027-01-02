@@ -5,9 +5,7 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +15,7 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 
 from .config import settings
 from .exceptions import ParseError
+from .images import store_image
 
 logger = logging.getLogger("dwechatword.parser")
 
@@ -52,6 +51,8 @@ class Article:
     url: str
     digest: str = ""
     blocks: list[Block] = field(default_factory=list)
+    cover_url: str = ""            # 封面图地址（文章页 og:image 或调用方 hint）
+    cover_path: Path | None = None  # 封面图本地路径（导出时下载后填入）
 
 
 # ---------------------------------------------------------------------- 抓取
@@ -79,25 +80,12 @@ def fetch_html(url: str, cookies: list[dict] | None = None) -> str:
 
 
 def download_image(url: str) -> Path | None:
-    """下载图片到缓存目录，返回本地路径；失败返回 None。"""
-    if not url.startswith("http"):
-        return None
-    ext = ".jpg"
-    m = re.search(r"wx_fmt=(\w+)", url)
-    if m:
-        ext = "." + m.group(1)
-    name = hashlib.md5(url.encode()).hexdigest() + ext
-    path = settings.image_cache_dir / name
-    if path.exists():
-        return path
-    try:
-        resp = requests.get(url, headers={"User-Agent": UA}, timeout=20)
-        resp.raise_for_status()
-        path.write_bytes(resp.content)
-        return path
-    except Exception as e:  # noqa: BLE001 单图失败不影响整体导出
-        logger.warning("图片下载失败 %s: %s", url, e)
-        return None
+    """下载图片到缓存目录，返回本地路径；失败返回 None。
+
+    第 4 周起走内容哈希存储（见 images.store_image）：同一 URL 不重复
+    下载，不同 URL 但内容相同的图片也只存一份。
+    """
+    return store_image(url)
 
 
 # ---------------------------------------------------------------------- 解析
@@ -183,8 +171,13 @@ def _walk(tag: Tag, blocks: list[Block]) -> None:
 
 def parse_article(html: str, url: str = "", title_hint: str = "",
                   publish_time_hint: int | None = None,
-                  digest_hint: str = "") -> Article:
-    """解析文章 HTML 为结构化 Article。"""
+                  digest_hint: str = "", cover_url_hint: str = "") -> Article:
+    """解析文章 HTML 为结构化 Article。
+
+    封面地址优先取页面 `og:image`，没有时用调用方给的 cover_url_hint
+    （如上游元数据里带封面地址）；两者都没有则 cover_url 为空，
+    导出时跳过封面、不报错。
+    """
     soup = BeautifulSoup(html, "lxml")
 
     # 标题
@@ -192,6 +185,14 @@ def parse_article(html: str, url: str = "", title_hint: str = "",
              or soup.select_one("h1.rich_media_title")
              or soup.select_one("h1"))
     title_text = title.get_text(strip=True) if title else title_hint or "无标题"
+
+    # 封面：og:image
+    cover_url = ""
+    og_image = soup.select_one('meta[property="og:image"]')
+    if og_image and og_image.get("content"):
+        cover_url = str(og_image["content"]).strip()
+    if not cover_url:
+        cover_url = (cover_url_hint or "").strip()
 
     # 发布时间：优先页面内时间，其次 API 的 create_time
     publish_time = ""
@@ -221,4 +222,5 @@ def parse_article(html: str, url: str = "", title_hint: str = "",
         url=url,
         digest=digest_hint,
         blocks=blocks,
+        cover_url=cover_url,
     )
